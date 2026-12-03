@@ -60,7 +60,8 @@ export enum JobCategory {
 export enum JobLevel {
     A = "A",
     B = "B",
-    C = "C"
+    C = "C",
+    UNCLASSIFIED = "UNCLASSIFIED"
 }
 
 export enum JobResponsibleRole {

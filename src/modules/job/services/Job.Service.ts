@@ -21,7 +21,7 @@ export class JobService {
         }
         if (Object.prototype.hasOwnProperty.call(data, "level")) {
             if (!Object.values(JobLevel).includes(data.level)) {
-                throw new Error("Level của job không hợp lệ. Vui lòng chọn A, B hoặc C");
+                throw new Error("Level của job không hợp lệ. Vui lòng chọn A, B, C hoặc Không phân loại");
             }
         }
         if (Object.prototype.hasOwnProperty.call(data, "responsibleRole")) {
