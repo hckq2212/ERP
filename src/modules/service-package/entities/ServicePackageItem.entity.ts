@@ -22,4 +22,7 @@ export class ServicePackageItems extends BaseEntity {
 
     @Column({ type: "int", default: 1 })
     defaultQuantity: number;
+
+    @Column({ type: "int", default: 0 })
+    position: number;
 }
