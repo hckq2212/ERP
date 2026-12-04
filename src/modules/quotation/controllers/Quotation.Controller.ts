@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import { QuotationPackageQuantityError, QuotationService } from "../services/Quotation.Service";
 import { buildQuotationPreview, exportQuotation } from "../services/QuotationExport.Service";
+import { exportQuotationPdf } from "../services/QuotationPdf.Service";
 
 export class QuotationController {
     private quotationService = new QuotationService();
@@ -37,13 +38,18 @@ export class QuotationController {
 
     download = async (req: Request, res: Response) => {
         const deliverables = req.body?.deliverables ?? "";
+        const format = req.body?.format ?? "xlsx";
+        if (format !== "xlsx" && format !== "pdf") {
+            return res.status(400).json({ message: "Chỉ hỗ trợ tải báo giá dạng Excel hoặc PDF" });
+        }
         if (typeof deliverables !== "string" || deliverables.length > 32767) {
             return res.status(400).json({ message: "DELIVERABBLES phải là văn bản tối đa 32.767 ký tự" });
         }
         try {
             const data = await this.quotationService.getForExport(req.params.id as string);
             if (!data) return res.status(404).json({ message: "Không tìm thấy báo giá" });
-            const file = await exportQuotation(data.quotation, data.creatorEmail, deliverables.replace(/\r\n?/g, "\n"));
+            const exportFile = format === "pdf" ? exportQuotationPdf : exportQuotation;
+            const file = await exportFile(data.quotation, data.creatorEmail, deliverables.replace(/\r\n?/g, "\n"));
             return res.set("Cache-Control", "no-store").attachment(file.fileName).send(file.buffer);
         } catch (error) {
             console.error("Quotation export failed", error);

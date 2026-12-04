@@ -169,18 +169,39 @@ async function buildWorkbook(quotation: Quotations, creatorEmail: string, delive
     return { workbook, sheet, template, lastRow: lastTemplateRow + extra, fileName: `bao-gia-${fileCode}-v${quotation.version}.xlsx` };
 }
 
-function previewFont(font: Partial<ExcelJS.Font> | undefined) {
-    return { size: font?.size, bold: font?.bold, italic: font?.italic, color: displayColor(font?.color) };
+function previewFont(font: Partial<ExcelJS.Font> | undefined, themeColors: string[]) {
+    return { size: font?.size, bold: font?.bold, italic: font?.italic, color: displayColor(font?.color, themeColors) };
 }
 
-function displayColor(color: Partial<ExcelJS.Color> | undefined) {
+export type QuotationPreviewCell = {
+    address: string;
+    rowSpan?: number;
+    colSpan?: number;
+    image?: { src: string; width: number; height: number };
+    richText?: { text: string; font: ReturnType<typeof previewFont> }[];
+    text: string;
+    font: ReturnType<typeof previewFont>;
+    background?: string;
+    horizontal?: string;
+    vertical?: string;
+    indent?: number;
+};
+
+function displayColor(color: Partial<ExcelJS.Color> | undefined, themeColors: string[]) {
     if (color?.argb) return `#${color.argb.slice(-6)}`;
+    if (themeColors[color?.theme]) return themeColors[color.theme];
     if (color?.theme === 0) return "#ffffff";
     if (color?.theme === 1) return "#000000";
 }
 
-export async function buildQuotationPreview(quotation: Quotations, creatorEmail: string) {
-    const { workbook, sheet, lastRow, fileName } = await buildWorkbook(quotation, creatorEmail, "");
+export async function buildQuotationPreview(quotation: Quotations, creatorEmail: string, deliverables = "") {
+    const { workbook, sheet, lastRow, fileName } = await buildWorkbook(quotation, creatorEmail, deliverables);
+    const [theme = ""] = Object.values(workbook.model.themes ?? {});
+    const themeColors = ["lt1", "dk1", "lt2", "dk2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"].map(name => {
+        const block = theme.match(new RegExp(`<a:${name}>([\\s\\S]*?)</a:${name}>`))?.[1];
+        const rgb = block?.match(/(?:srgbClr val|lastClr)="([0-9a-f]{6})"/i)?.[1];
+        return rgb ? `#${rgb}` : undefined;
+    });
     const merges = new Map((sheet.model as TemplateModel).merges.map(range => {
         const [, firstCol, firstRow, lastCol, endRow] = /^([A-H])(\d+):([A-H])(\d+)$/.exec(range);
         return [`${firstCol}${firstRow}`, { rowSpan: Number(endRow) - Number(firstRow) + 1, colSpan: lastCol.charCodeAt(0) - firstCol.charCodeAt(0) + 1 }];
@@ -194,19 +215,19 @@ export async function buildQuotationPreview(quotation: Quotations, creatorEmail:
     }));
     const rows = Array.from({ length: lastRow }, (_, index) => {
         const row = sheet.getRow(index + 1);
-        const cells = [];
+        const cells: QuotationPreviewCell[] = [];
         for (let col = 1; col <= columnCount; col++) {
             const cell = row.getCell(col);
             if (cell.master.address !== cell.address) continue;
             const value = cell.value;
             const richText = value && typeof value === "object" && "richText" in value
-                ? value.richText.map(run => ({ text: run.text, font: previewFont(run.font) }))
+                ? value.richText.map(run => ({ text: run.text, font: previewFont(run.font, themeColors) }))
                 : undefined;
             const fill = cell.fill;
             cells.push({
                 address: cell.address, ...merges.get(cell.address), image: images.get(cell.address), richText,
                 text: typeof value === "number" && cell.numFmt?.includes("VND") ? `${moneyFormat.format(value)} VND` : cell.text,
-                font: previewFont(cell.font), background: fill?.type === "pattern" && fill.pattern === "solid" ? displayColor(fill.fgColor) : undefined,
+                font: previewFont(cell.font, themeColors), background: fill?.type === "pattern" && fill.pattern === "solid" ? displayColor(fill.fgColor, themeColors) : undefined,
                 horizontal: cell.alignment?.horizontal || (typeof value === "number" ? "right" : undefined),
                 vertical: cell.alignment?.vertical,
                 indent: cell.alignment?.indent
