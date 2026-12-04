@@ -7,7 +7,7 @@ import { Tasks } from "../../task/entities/Task.entity";
 import { PricingStatus, TaskStatus } from "../../../shared/entities/Enums";
 import { ContractAddendums, AddendumStatus } from "../../contract-addendum/entities/ContractAddendum.entity";
 import { Users } from "../../user/entities/User.entity";
-import { UserRole } from "../../account/entities/Account.entity";
+import { Accounts, UserRole } from "../../account/entities/Account.entity";
 import { NotificationService } from "../../notification/services/Notification.Service";
 import { quotationEmitter, QUOTATION_EVENTS } from "../events/QuotationEmitter";
 import { opportunityEmitter, OPPORTUNITY_EVENTS } from "../../opportunity/events/OpportunityEmitter";
@@ -131,6 +131,23 @@ export class QuotationService {
             relations: ["details", "details.service"],
             order: { version: "DESC" }
         });
+    }
+
+    async getForExport(id: string) {
+        const quotation = await this.quotationRepository.findOne({
+            where: { id },
+            relations: ["opportunity.customer", "opportunity.referralPartner", "opportunity.createdBy", "details.service", "details.job"],
+            order: { details: { id: "ASC" } }
+        });
+        if (!quotation) return null;
+
+        const creatorId = quotation.opportunity?.createdBy?.id;
+        const accounts = creatorId ? await AppDataSource.getRepository(Accounts).find({
+            where: { userId: creatorId },
+            select: { id: true, email: true },
+            order: { isActive: "DESC", id: "ASC" }
+        }) : [];
+        return { quotation, creatorEmail: accounts.find(account => account.email?.trim())?.email ?? "" };
     }
 
     // 1. Create Quotation: Copy from Opportunity Service -> Quotation Details

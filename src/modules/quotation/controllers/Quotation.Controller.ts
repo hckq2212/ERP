@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { QuotationService } from "../services/Quotation.Service";
+import { buildQuotationPreview, exportQuotation } from "../services/QuotationExport.Service";
 
 export class QuotationController {
     private quotationService = new QuotationService();
@@ -21,6 +22,34 @@ export class QuotationController {
             res.status(500).json({ message: error.message });
         }
     }
+
+    getExportPreview = async (req: Request, res: Response) => {
+        try {
+            const data = await this.quotationService.getForExport(req.params.id as string);
+            if (!data) return res.status(404).json({ message: "Không tìm thấy báo giá" });
+            const preview = await buildQuotationPreview(data.quotation, data.creatorEmail);
+            return res.set("Cache-Control", "no-store").json(preview);
+        } catch (error) {
+            console.error("Quotation preview failed", error);
+            return res.status(500).json({ message: "Không thể tạo bản xem trước báo giá" });
+        }
+    };
+
+    download = async (req: Request, res: Response) => {
+        const deliverables = req.body?.deliverables ?? "";
+        if (typeof deliverables !== "string" || deliverables.length > 32767) {
+            return res.status(400).json({ message: "DELIVERABBLES phải là văn bản tối đa 32.767 ký tự" });
+        }
+        try {
+            const data = await this.quotationService.getForExport(req.params.id as string);
+            if (!data) return res.status(404).json({ message: "Không tìm thấy báo giá" });
+            const file = await exportQuotation(data.quotation, data.creatorEmail, deliverables.replace(/\r\n?/g, "\n"));
+            return res.set("Cache-Control", "no-store").attachment(file.fileName).send(file.buffer);
+        } catch (error) {
+            console.error("Quotation export failed", error);
+            return res.status(500).json({ message: "Không thể xuất file báo giá" });
+        }
+    };
 
     getByOpportunity = async (req: Request, res: Response) => {
         try {
