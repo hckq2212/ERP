@@ -18,6 +18,26 @@ import { OpportunityServices } from "../../opportunity-service/entities/Opportun
 
 type QuotationActor = { id: string, role: string, userId?: string, companyId?: string };
 
+export class QuotationPackageQuantityError extends Error {}
+
+function validatePackageQuantities(details?: any[]) {
+    if (!Array.isArray(details)) return;
+
+    const isValidQuantity = (value: unknown) => {
+        if (value == null) return true; // Existing clients may omit quantities to use the default of one.
+        if (typeof value !== "number" && !(typeof value === "string" && /^\d+$/.test(value))) return false;
+        const quantity = Number(value);
+        return Number.isInteger(quantity) && quantity >= 1 && quantity <= 2147483647;
+    };
+
+    for (const item of details) {
+        const isPackaged = item?.isPackageService || (item?.packageName && item.packageName !== "STANDALONE");
+        if (isPackaged && (!isValidQuantity(item.quantity) || !isValidQuantity(item.packageQuantity))) {
+            throw new QuotationPackageQuantityError("Số gói và tổng số lượng dịch vụ trong gói phải là số nguyên dương hợp lệ.");
+        }
+    }
+}
+
 export class QuotationService {
     private quotationRepository = AppDataSource.getRepository(Quotations);
     private quotationDetailRepository = AppDataSource.getRepository(QuotationDetails);
@@ -153,6 +173,7 @@ export class QuotationService {
     // 1. Create Quotation: Copy from Opportunity Service -> Quotation Details
     async create(data: { opportunityId: string, note?: string, details?: any[] }, userInfo?: { id: string, userId?: string }) {
         const { opportunityId, note, details } = data;
+        validatePackageQuantities(details);
 
         const opportunity = await this.opportunityRepository.findOne({
             where: { id: opportunityId },
@@ -414,6 +435,7 @@ export class QuotationService {
 
     // 2. Update Quotation Details (Price, Qty)
     async update(id: string, data: { status?: QuotationStatus, note?: string, details?: any[] }, userInfo?: { id: string, userId?: string }) {
+        validatePackageQuantities(data.details);
         const quotation = await this.getOne(id);
 
         if (quotation.status === QuotationStatus.APPROVED) {
