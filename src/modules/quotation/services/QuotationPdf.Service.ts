@@ -6,23 +6,26 @@ import { buildQuotationPreview, QuotationPreviewCell } from "./QuotationExport.S
 type Preview = Awaited<ReturnType<typeof buildQuotationPreview>>;
 type PdfRow = Preview["rows"][number] & { sourceIndex: number };
 type Bounds = { x: number; width: number };
+type TextRun = NonNullable<QuotationPreviewCell["richText"]>[number];
+type RichLine = { width: number; height: number; runs: (TextRun & { width: number; height: number })[] };
 
 const fonts = path.resolve(__dirname, "../../../../assets/fonts");
-const margin = 24;
-const padding = 4;
+const pageSize: [number, number] = [1080, 2520];
+const sideMargin = 17.5;
+const topMargin = 53.5;
+const padding = 2;
 const defaultColor = "#004552";
-const maxTextHeight = 200;
+const sheetScale = 0.66;
+const maxTextHeight = 380;
 
-function applyFont(doc: PDFKit.PDFDocument, cell: QuotationPreviewCell, width: number) {
-    const font = cell.font.size ? cell.font : cell.richText?.[0]?.font ?? cell.font;
-    const templateSize = /^[A-H]17$/.test(cell.address) || cell.address === "G2" ? 10 : (font.size ?? 10) * 0.82;
-    const fontSize = Math.max(8, Math.min(17, templateSize));
-    doc.font(font.bold ? "QuotationBold" : "QuotationRegular")
-        .fontSize(fontSize)
-        .fillColor(font.color ?? defaultColor);
-    if (cell.text && (cell.address === "H15" || /^[\d.,-]+ VND$/.test(cell.text))) {
+function applyFont(doc: PDFKit.PDFDocument, cell: QuotationPreviewCell, width: number, runFont?: QuotationPreviewCell["font"]) {
+    const font = runFont ? { ...cell.font, ...runFont } : cell.font;
+    const variant = font.bold ? (font.italic ? "BoldItalic" : "Bold") : (font.italic ? "Italic" : "Regular");
+    const fontSize = (font.size ?? cell.font.size ?? 10) * sheetScale;
+    doc.font(variant).fontSize(fontSize).fillColor(font.color ?? cell.font.color ?? defaultColor);
+    if (cell.text && (cell.address === "H15" || /^[\d.,-]+ VND$/.test(cell.text)) && !runFont) {
         const ratio = textOptions(cell, width).width / doc.widthOfString(cell.text);
-        if (ratio < 1) doc.fontSize(Math.max(7, fontSize * ratio * 0.99));
+        if (ratio < 1) doc.fontSize(Math.max(5, fontSize * ratio * 0.99));
     }
 }
 
@@ -34,16 +37,48 @@ function textOptions(cell: QuotationPreviewCell, width: number): PDFKit.Mixins.T
     };
 }
 
+function layoutRichText(doc: PDFKit.PDFDocument, cell: QuotationPreviewCell, width: number) {
+    const available = textOptions(cell, width).width;
+    const lines: RichLine[] = [];
+    const emptyLine = (): RichLine => ({ width: 0, height: 0, runs: [] });
+    let line = emptyLine();
+    const finishLine = () => {
+        lines.push({ ...line, height: line.height || doc.currentLineHeight(true) });
+        line = emptyLine();
+    };
+    for (const run of cell.richText) {
+        applyFont(doc, cell, width, run.font);
+        for (const word of run.text.split(/(\r\n|\r|\n|[^\S\r\n]+)/)) {
+            if (!word) continue;
+            if (/\r|\n/.test(word)) {
+                finishLine();
+                continue;
+            }
+            const wordWidth = doc.widthOfString(word);
+            if (line.width && line.width + wordWidth > available) finishLine();
+            if (!line.width && !word.trim()) continue;
+            const height = doc.currentLineHeight(true);
+            line.runs.push({ ...run, text: word, width: wordWidth, height });
+            line.width += wordWidth;
+            line.height = Math.max(line.height, height);
+        }
+    }
+    if (line.runs.length) finishLine();
+    return lines;
+}
+
 function measureCell(doc: PDFKit.PDFDocument, cell: QuotationPreviewCell, width: number) {
     applyFont(doc, cell, width);
-    const textHeight = cell.text ? doc.heightOfString(cell.text, textOptions(cell, width)) : 0;
-    return textHeight + imageHeight(cell, width) + 2 * padding;
+    const textHeight = cell.richText?.length
+        ? layoutRichText(doc, cell, width).reduce((sum, line) => sum + line.height, 1)
+        : cell.text ? doc.heightOfString(cell.text, textOptions(cell, width)) + 1 : 0;
+    return textHeight + imageHeight(cell, width) + (cell.text ? 2 * padding : 0);
 }
 
 function imageHeight(cell: QuotationPreviewCell, width: number) {
     if (!cell.image) return 0;
-    const scale = cell.colSpan === 8 ? 3.5 : cell.address === "A2" ? 1.2 : 0.75;
-    return cell.image.height * Math.min(scale, (width - 2 * padding) / cell.image.width);
+    const target = cell.colSpan === 8 ? 167.97 : cell.address === "A2" ? 41.13 : 117.43;
+    return Math.min(target, (width - 2 * padding) * cell.image.height / cell.image.width);
 }
 
 function splitCell(doc: PDFKit.PDFDocument, cell: QuotationPreviewCell, width: number) {
@@ -80,23 +115,44 @@ function prepareRows(doc: PDFKit.PDFDocument, rows: Preview["rows"], bounds: (ce
         return Array.from({ length: Math.max(1, ...parts.map(part => part.length)) }, (_, index) => ({
             sourceIndex,
             height: index === 0 ? row.height : 0,
-            cells: row.cells.map((cell, column) => ({ ...cell, text: parts[column][index] ?? "", image: index === 0 ? cell.image : undefined }))
+            cells: row.cells.map((cell, column) => ({
+                ...cell, text: parts[column][index] ?? "",
+                richText: parts[column].length === 1 && index === 0 ? cell.richText : undefined,
+                image: index === 0 ? cell.image : undefined
+            }))
         }));
     });
 }
 
+function drawText(doc: PDFKit.PDFDocument, cell: QuotationPreviewCell, left: number, top: number, width: number) {
+    const options = textOptions(cell, width);
+    if (!cell.richText?.length) {
+        applyFont(doc, cell, width);
+        doc.text(cell.text, left, top, options);
+        return;
+    }
+    for (const line of layoutRichText(doc, cell, width)) {
+        const spare = Math.max(0, options.width - line.width);
+        let x = left + (options.align === "right" ? spare : options.align === "center" ? spare / 2 : 0);
+        for (const run of line.runs) {
+            applyFont(doc, cell, width, run.font);
+            doc.text(run.text, x, top + line.height - run.height, { lineBreak: false });
+            x += run.width;
+        }
+        top += line.height;
+    }
+}
+
 function drawSheet(doc: PDFKit.PDFDocument, preview: Preview) {
-    const contentWidth = doc.page.width - margin * 2;
-    // Give the narrow headers and service description room on a landscape A4 page.
-    const columnWidth = preview.widths.map((width, index) => width + [6, 3, 10, 1, 6, 1, -9, -10][index]);
-    const totalWidth = columnWidth.reduce((sum, width) => sum + width, 0);
-    const positions = columnWidth.reduce((edges, width) => [...edges, edges[edges.length - 1] + contentWidth * width / totalWidth], [margin]);
+    const contentWidth = doc.page.width - sideMargin * 2;
+    const totalWidth = preview.widths.reduce((sum, width) => sum + width, 0);
+    const positions = preview.widths.reduce((edges, width) => [...edges, edges[edges.length - 1] + contentWidth * width / totalWidth], [sideMargin]);
     const bounds = (cell: QuotationPreviewCell) => {
         const col = cell.address.charCodeAt(0) - 65;
         return { x: positions[col], width: positions[col + (cell.colSpan ?? 1)] - positions[col] };
     };
     const rows = prepareRows(doc, preview.rows, bounds);
-    const heights = rows.map(row => Math.min(35, Math.max(8, row.height * 0.46)));
+    const heights = rows.map(row => row.height * sheetScale);
     for (const [index, row] of rows.entries()) {
         for (const cell of row.cells) {
             const span = cell.rowSpan ?? 1;
@@ -113,24 +169,23 @@ function drawSheet(doc: PDFKit.PDFDocument, preview: Preview) {
     const isPackageHeading = (index: number) => index > header && index < totals &&
         rows[index].cells.some(cell => cell.address.startsWith("B") && cell.text) &&
         rows[index].cells.every(cell => !cell.address.startsWith("A") || !cell.text);
-    let y = margin;
+    let y = topMargin;
     const drawRow = (index: number) => {
         for (const cell of rows[index].cells) {
             const { x, width } = bounds(cell);
             const height = heights.slice(index, index + (cell.rowSpan ?? 1)).reduce((sum, rowHeight) => sum + rowHeight, 0);
             if (cell.background) doc.rect(x, y, width, height).fill(cell.background);
-            doc.lineWidth(0.25).rect(x, y, width, height).stroke("#d8e0e1");
             const left = x + padding + (cell.indent ?? 0) * 5;
             const contentHeight = measureCell(doc, cell, width);
             const offset = cell.vertical === "top" ? 0 : Math.max(0, height - contentHeight) * (cell.vertical === "bottom" ? 1 : 0.5);
-            let top = y + padding + offset;
+            const top = y + offset;
             if (cell.image) {
                 const buffer = Buffer.from(cell.image.src.split(",", 2)[1], "base64");
-                const height = imageHeight(cell, width);
-                doc.image(buffer, left, top, { width: cell.image.width * height / cell.image.height, height });
-                top += height;
+                const imageSize = imageHeight(cell, width);
+                const imageWidth = cell.image.width * imageSize / cell.image.height;
+                doc.image(buffer, x + (width - imageWidth) / 2, top, { width: imageWidth, height: imageSize });
             }
-            if (cell.text) doc.text(cell.text, left, top, { ...textOptions(cell, width), height: y + height - top });
+            if (cell.text) drawText(doc, cell, left, top + padding + imageHeight(cell, width), width);
         }
         y += heights[index];
     };
@@ -144,9 +199,9 @@ function drawSheet(doc: PDFKit.PDFDocument, preview: Preview) {
             if (isPackageHeading(index)) end = Math.max(end, index + 2);
         }
         const groupHeight = heights.slice(start, end).reduce((sum, height) => sum + height, 0);
-        if (y > margin && y + groupHeight > doc.page.height - margin) {
+        if (y > topMargin && y + groupHeight > doc.page.height - topMargin) {
             doc.addPage();
-            y = margin;
+            y = topMargin;
             if (start > header && start < totals) drawRow(header);
             if (start > extrasTitle + 1 && start < experienceTitle - 1) drawRow(extrasTitle + 1);
         }
@@ -159,14 +214,15 @@ export async function exportQuotationPdf(quotation: Quotations, creatorEmail: st
     const preview = await buildQuotationPreview(quotation, creatorEmail, deliverables);
     const fileName = preview.fileName.replace(/\.xlsx$/, ".pdf");
     const buffer = await new Promise<Buffer>((resolve, reject) => {
-        const doc = new PDFDocument({ size: "A4", layout: "landscape", margin: 0, info: { Title: fileName } });
+        const doc = new PDFDocument({ size: pageSize, margin: 0, info: { Title: fileName } });
         const chunks: Buffer[] = [];
         doc.on("data", chunk => chunks.push(chunk));
         doc.once("end", () => resolve(Buffer.concat(chunks)));
         doc.once("error", reject);
         try {
-            doc.registerFont("QuotationRegular", path.join(fonts, "DejaVuSans.ttf"));
-            doc.registerFont("QuotationBold", path.join(fonts, "DejaVuSans-Bold.ttf"));
+            for (const variant of ["Regular", "Bold", "Italic", "BoldItalic"]) {
+                doc.registerFont(variant, path.join(fonts, `Montserrat-${variant}.ttf`));
+            }
             drawSheet(doc, preview);
             doc.end();
         } catch (error) {

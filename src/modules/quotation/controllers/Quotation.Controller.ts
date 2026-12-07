@@ -50,7 +50,8 @@ export class QuotationController {
             if (!data) return res.status(404).json({ message: "Không tìm thấy báo giá" });
             const exportFile = format === "pdf" ? exportQuotationPdf : exportQuotation;
             const file = await exportFile(data.quotation, data.creatorEmail, deliverables.replace(/\r\n?/g, "\n"));
-            return res.set("Cache-Control", "no-store").attachment(file.fileName).send(file.buffer);
+            const contentType = format === "pdf" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+            return res.set("Cache-Control", "no-store").attachment(file.fileName).type(contentType).send(file.buffer);
         } catch (error) {
             console.error("Quotation export failed", error);
             return res.status(500).json({ message: "Không thể xuất file báo giá" });
