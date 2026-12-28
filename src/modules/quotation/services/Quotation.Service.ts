@@ -8,7 +8,7 @@ import { Tasks } from "../../task/entities/Task.entity";
 import { PricingStatus, TaskStatus } from "../../../shared/entities/Enums";
 import { ContractAddendums, AddendumStatus } from "../../contract-addendum/entities/ContractAddendum.entity";
 import { Users } from "../../user/entities/User.entity";
-import { UserRole } from "../../account/entities/Account.entity";
+import { Accounts, UserRole } from "../../account/entities/Account.entity";
 import { NotificationService } from "../../notification/services/Notification.Service";
 import { quotationEmitter, QUOTATION_EVENTS } from "../events/QuotationEmitter";
 import { opportunityEmitter, OPPORTUNITY_EVENTS } from "../../opportunity/events/OpportunityEmitter";
@@ -20,6 +20,26 @@ import { validateQuotationBudgets } from "../helpers/QuotationBudgetValidation.h
 import { OpportunityServices } from "../../opportunity-service/entities/OpportunityService.entity";
 
 type QuotationActor = { id: string, role: string, userId?: string, companyId?: string };
+
+export class QuotationPackageQuantityError extends Error {}
+
+function validatePackageQuantities(details?: any[]) {
+    if (!Array.isArray(details)) return;
+
+    const isValidQuantity = (value: unknown) => {
+        if (value == null) return true; // Existing clients may omit quantities to use the default of one.
+        if (typeof value !== "number" && !(typeof value === "string" && /^\d+$/.test(value))) return false;
+        const quantity = Number(value);
+        return Number.isInteger(quantity) && quantity >= 1 && quantity <= 2147483647;
+    };
+
+    for (const item of details) {
+        const isPackaged = item?.isPackageService || (item?.packageName && item.packageName !== "STANDALONE");
+        if (isPackaged && (!isValidQuantity(item.quantity) || !isValidQuantity(item.packageQuantity))) {
+            throw new QuotationPackageQuantityError("Số gói và tổng số lượng dịch vụ trong gói phải là số nguyên dương hợp lệ.");
+        }
+    }
+}
 
 export class QuotationService {
     private quotationRepository = AppDataSource.getRepository(Quotations);
@@ -136,9 +156,27 @@ export class QuotationService {
         });
     }
 
+    async getForExport(id: string) {
+        const quotation = await this.quotationRepository.findOne({
+            where: { id },
+            relations: ["opportunity.customer", "opportunity.referralPartner", "opportunity.createdBy", "details.service", "details.job"],
+            order: { details: { id: "ASC" } }
+        });
+        if (!quotation) return null;
+
+        const creatorId = quotation.opportunity?.createdBy?.id;
+        const accounts = creatorId ? await AppDataSource.getRepository(Accounts).find({
+            where: { userId: creatorId },
+            select: { id: true, email: true },
+            order: { isActive: "DESC", id: "ASC" }
+        }) : [];
+        return { quotation, creatorEmail: accounts.find(account => account.email?.trim())?.email ?? "" };
+    }
+
     // 1. Create Quotation: Copy from Opportunity Service -> Quotation Details
     async create(data: { opportunityId: string, note?: string, details?: any[] }, userInfo?: { id: string, userId?: string }) {
         const { opportunityId, note, details } = data;
+        validatePackageQuantities(details);
 
         const opportunity = await this.opportunityRepository.findOne({
             where: { id: opportunityId },
@@ -439,6 +477,7 @@ export class QuotationService {
 
     // 2. Update Quotation Details (Price, Qty)
     async update(id: string, data: { status?: QuotationStatus, note?: string, details?: any[] }, userInfo?: { id: string, userId?: string, role?: string }) {
+        validatePackageQuantities(data.details);
         const quotation = await this.getOne(id);
 
         if (quotation.status === QuotationStatus.APPROVED) {

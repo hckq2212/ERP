@@ -8,6 +8,8 @@ const quotationController = new QuotationController();
 const quotationManageRoles = roleMiddleware(["ADMIN", "BOD", "BD", "ADMIN_SALE"]);
 
 router.get("/", quotationController.getAll);
+router.get("/:id/export-preview", quotationController.getExportPreview);
+router.post("/:id/export", quotationController.download);
 router.get("/:id", quotationController.getOne);
 router.get("/opportunity/:opportunityId", quotationController.getByOpportunity); // Get all quotes for an opp
 router.post("/", quotationManageRoles, quotationController.create);
