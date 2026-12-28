@@ -218,6 +218,15 @@ export class UserService {
         if (hobbies !== undefined) user.hobbies = Array.isArray(hobbies) ? hobbies : null;
 
         const account = (user as Users & { account?: Accounts }).account;
+        if (role !== undefined && account && role !== account.role) {
+            if (viewer?.role !== UserRole.ADMIN) {
+                throw new Error("Chỉ quản trị viên (ADMIN) mới có quyền thay đổi vai trò nhân sự");
+            }
+            if (viewer?.userId && viewer.userId === id) {
+                throw new Error("Không thể tự thay đổi vai trò của chính mình");
+            }
+        }
+
         const savedUser = await AppDataSource.transaction(async (manager) => {
             if (account) {
                 await assertAccountIdentifiersAvailable(manager, {
