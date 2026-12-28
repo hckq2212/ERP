@@ -501,11 +501,16 @@ export class TaskAssignmentService extends TaskBaseService {
                     } else {
                         const user = await transactionalEntityManager.findOne(Users, {
                             where: { id: data.assigneeId },
-                            relations: isVideoDemoTask ? ["accounts"] : []
+                            relations: ["accounts"]
                         });
                         if (!user) throw new Error("Người thực hiện không tồn tại");
-                        if (isVideoDemoTask && (user.isLocked || !user.accounts?.some(account => account.isActive))) {
-                            throw this.httpError("Chỉ có thể phân công Video AI demo cho nhân viên đang hoạt động", 400);
+                        if (user.isLocked || !user.accounts?.some(account => account.isActive)) {
+                            throw this.httpError(
+                                isVideoDemoTask
+                                    ? "Chỉ có thể phân công Video AI demo cho nhân viên đang hoạt động"
+                                    : "Không thể phân công công việc cho nhân sự đã ngừng hoạt động",
+                                400
+                            );
                         }
                         task.assignee = user;
                         task.vendor = null as any;

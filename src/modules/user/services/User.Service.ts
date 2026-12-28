@@ -1,5 +1,7 @@
 import { Users } from "../entities/User.entity";
 import { Accounts, UserRole } from "../../account/entities/Account.entity";
+import { RefreshSessions } from "../../auth/entities/RefreshSession.entity";
+import { IsNull } from "typeorm";
 import { encrypt, CryptoHelper } from "../../../shared/helpers/helpers";
 import { validateUserData } from "../validations/User.Validation";
 import { AppDataSource } from "../../../data-source";
@@ -202,6 +204,10 @@ export class UserService {
         const user = await this.getUserForMutation(id);
         const { fullName, phoneNumber, birthday, email, role, isActive, username, isLocked, avatarUrl, portfolioUrl, hobbies } = data;
 
+        if (isActive === false && viewer?.userId && viewer.userId === id) {
+            throw new Error("Không thể tự ngừng hoạt động tài khoản của chính mình");
+        }
+
         if (fullName !== undefined) user.fullName = fullName;
         if (phoneNumber !== undefined) user.phoneNumber = phoneNumber;
         if (birthday !== undefined) user.birthday = birthday || null;
@@ -224,6 +230,13 @@ export class UserService {
                 if (isActive !== undefined) account.isActive = isActive;
                 if (username !== undefined) account.username = username;
                 await manager.save(account);
+
+                if (isActive === false || isLocked === true) {
+                    await manager.getRepository(RefreshSessions).update(
+                        { accountId: account.id, revokedAt: IsNull() },
+                        { revokedAt: new Date() }
+                    );
+                }
             }
             return manager.save(user);
         });
