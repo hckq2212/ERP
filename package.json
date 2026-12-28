@@ -26,6 +26,7 @@
       "express": "^5.2.1",
       "express-rate-limit": "^8.5.2",
       "googleapis": "^173.0.0",
+      "helmet": "^8.3.0",
       "jsonwebtoken": "^9.0.3",
       "jszip": "3.10.2",
       "multer": "^2.0.2",
@@ -46,7 +47,13 @@
       "postinstall": "tsc",
       "build": "tsc",
       "start": "node build/index.js",
-      "dev": "nodemon --exec ts-node src/index.ts"
+      "dev": "nodemon --exec ts-node src/index.ts",
+      "typeorm": "typeorm-ts-node-commonjs",
+      "migration:show": "typeorm-ts-node-commonjs migration:show -d src/data-source.ts",
+      "migration:run": "typeorm-ts-node-commonjs migration:run -d src/data-source.ts",
+      "migration:revert": "typeorm-ts-node-commonjs migration:revert -d src/data-source.ts",
+      "migration:generate": "typeorm-ts-node-commonjs migration:generate -d src/data-source.ts",
+      "migration:create": "typeorm-ts-node-commonjs migration:create"
    },
    "devDependencies": {
       "@types/cookie-parser": "^1.4.10",

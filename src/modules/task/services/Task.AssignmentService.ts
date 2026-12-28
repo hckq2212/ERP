@@ -420,6 +420,7 @@ export class TaskAssignmentService extends TaskBaseService {
                     relations: ["project", "project.contract", "project.team", "project.team.teamLead", "project.team.members", "project.team.members.user", "opportunity", "opportunityServiceJob", "job"]
                 });
                 if (!task) continue;
+                const previousAssigneeId = task.assigneeId;
                 await assertSubtaskPlanApproved(
                     transactionalEntityManager.getRepository(Tasks),
                     task,
@@ -500,11 +501,16 @@ export class TaskAssignmentService extends TaskBaseService {
                     } else {
                         const user = await transactionalEntityManager.findOne(Users, {
                             where: { id: data.assigneeId },
-                            relations: isVideoDemoTask ? ["accounts"] : []
+                            relations: ["accounts"]
                         });
                         if (!user) throw new Error("Người thực hiện không tồn tại");
-                        if (isVideoDemoTask && (user.isLocked || !user.accounts?.some(account => account.isActive))) {
-                            throw this.httpError("Chỉ có thể phân công Video AI demo cho nhân viên đang hoạt động", 400);
+                        if (user.isLocked || !user.accounts?.some(account => account.isActive)) {
+                            throw this.httpError(
+                                isVideoDemoTask
+                                    ? "Chỉ có thể phân công Video AI demo cho nhân viên đang hoạt động"
+                                    : "Không thể phân công công việc cho nhân sự đã ngừng hoạt động",
+                                400
+                            );
                         }
                         task.assignee = user;
                         task.vendor = null as any;
@@ -581,6 +587,7 @@ export class TaskAssignmentService extends TaskBaseService {
                 }
 
                 const savedTask = await transactionalEntityManager.save(task);
+                (savedTask as any).previousAssigneeId = previousAssigneeId;
                 results.push(savedTask);
 
                 // Task giao cho vendor => tự động xem là chi phí phát sinh, chuẩn bị tạo yêu cầu thanh toán
@@ -771,7 +778,9 @@ export class TaskAssignmentService extends TaskBaseService {
                 task.supportRequestNote = null as any;
                 task.supportReturnNote = null as any;
 
-                unassigned.push(await transactionalEntityManager.save(task));
+                const savedUnassigned = await transactionalEntityManager.save(task);
+                (savedUnassigned as any).previousAssigneeId = oldAssignee?.id;
+                unassigned.push(savedUnassigned);
 
                 if (oldAssignee) {
                     await this.notificationService.createNotification({

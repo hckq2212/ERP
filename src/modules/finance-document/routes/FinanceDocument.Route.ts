@@ -1,11 +1,14 @@
 import { Router } from "express";
 import { FinanceDocumentController } from "../controllers/FinanceDocument.Controller";
+import { roleMiddleware } from "../../../shared/middlewares/Role.Middleware";
 
 const router = Router();
 const controller = new FinanceDocumentController();
 
-router.get("/contracts/:contractId", controller.getByContract);
-router.post("/acceptance-minutes", controller.createAcceptanceMinute);
-router.post("/vat-invoices", controller.createVatInvoice);
+const financeDocRoles = roleMiddleware(["ADMIN", "BOD", "ADMIN_SALE", "ACCOUNTANT", "PM"]);
+
+router.get("/contracts/:contractId", financeDocRoles, controller.getByContract);
+router.post("/acceptance-minutes", financeDocRoles, controller.createAcceptanceMinute);
+router.post("/vat-invoices", financeDocRoles, controller.createVatInvoice);
 
 export default router;

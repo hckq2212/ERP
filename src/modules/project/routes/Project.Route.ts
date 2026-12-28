@@ -96,16 +96,16 @@ router.post(
 );
 
 
-router.post("/assign", validationMiddleware(AssignTeamDTO), projectController.assign);
-router.post("/:id/confirm", projectController.confirm);
+router.post("/assign", roleMiddleware(["ADMIN", "BOD", "PM"]), validationMiddleware(AssignTeamDTO), projectController.assign);
+router.post("/:id/confirm", roleMiddleware(["ADMIN", "BOD", "PM"]), projectController.confirm);
 router.put(
     "/:id",
     roleMiddleware(["ADMIN", "PM"]),
     validationMiddleware(UpdateProjectDTO),
     projectController.update
 );
-router.post("/:id/monthly-work-addendums", projectController.createMonthlyWorkAddendum);
-router.post("/:id/service-addendums", projectController.createServiceAddendum);
+router.post("/:id/monthly-work-addendums", roleMiddleware(["ADMIN", "BOD", "PM", "BD"]), projectController.createMonthlyWorkAddendum);
+router.post("/:id/service-addendums", roleMiddleware(["ADMIN", "BOD", "PM", "BD"]), projectController.createServiceAddendum);
 // Chỉ để trích xuất text: nhận file thẳng từ trình duyệt, ghi tạm ra đĩa, xong là xoá.
 const EXTRACT_TMP_PREFIX = "pd-extract-";
 const EXTRACT_TMP_MAX_AGE_MS = 60 * 60 * 1000;
@@ -116,7 +116,14 @@ const extractUpload = multer({
         destination: (_req, _file, cb) => cb(null, os.tmpdir()),
         filename: (_req, _file, cb) => cb(null, `${EXTRACT_TMP_PREFIX}${Date.now()}-${Math.round(Math.random() * 1e9)}`)
     }),
-    limits: { fileSize: 500 * 1024 * 1024, files: 1 }
+    limits: { fileSize: 30 * 1024 * 1024, files: 1 },
+    fileFilter: (_req, file, cb) => {
+        const ext = path.extname(file.originalname || "").toLowerCase();
+        if (![".pdf", ".docx"].includes(ext)) {
+            return cb(new Error("Chỉ chấp nhận file định dạng .pdf hoặc .docx để trích xuất văn bản"));
+        }
+        cb(null, true);
+    }
 });
 
 // Lưới an toàn: controller đã xoá file trong `finally`, nhưng nếu process bị crash/restart
